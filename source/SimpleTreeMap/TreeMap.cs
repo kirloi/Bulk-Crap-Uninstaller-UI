@@ -68,6 +68,13 @@ namespace SimpleTreeMap
         [ReadOnly(true)]
         public Func<object, double> ObjectValueGetter { get; set; }
 
+        /// <summary>
+        /// Optional painter that replaces the default drawing of the slices (used by the Fluent theme).
+        /// </summary>
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        [Browsable(false)]
+        public Action<Graphics, Rectangle, IReadOnlyList<SliceRectangle<object>>, ICollection<object>> CustomPainter { get; set; }
+
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public bool ShowToolTip { get; set; }
 
@@ -168,6 +175,12 @@ namespace SimpleTreeMap
 
             //var font = new Font("Arial", 8);
             var gfx = e.Graphics;
+
+            if (CustomPainter != null && _rectangles != null)
+            {
+                CustomPainter(gfx, ClientRectangle, _rectangles, (ICollection<object>)_selectedObjects ?? Array.Empty<object>());
+                return;
+            }
 
             gfx.FillRectangle(new SolidBrush(Color.Black), ClientRectangle);
 
