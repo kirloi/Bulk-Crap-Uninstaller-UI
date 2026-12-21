@@ -94,6 +94,7 @@ namespace BulkCrapUninstaller.Forms
         private ContextMenuStrip _fluentMoreMenu;
         private long _fluentLargestSize;
         private bool _fluentSelectionQueued;
+        private int _fluentMapExtra;
 
         /// <summary>
         ///     Called once, at the end of the constructor.
@@ -652,7 +653,6 @@ namespace BulkCrapUninstaller.Forms
         {
             var olv = uninstallerObjectListView;
             olv.BorderStyle = BorderStyle.None;
-            olv.RowHeight = Dp(48);
             olv.HeaderMinimumHeight = Dp(36);
             olv.Font = FluentFonts.Small;
             olv.DefaultRenderer = new FluentCellRenderer();
@@ -663,14 +663,36 @@ namespace BulkCrapUninstaller.Forms
             olvColumnUninstallerKind.Text = "Type";
             olvColumnIntegrity.Renderer = new StatusPillRenderer();
             olvColumnIntegrity.Text = "Status";
+            olvColumnDisplayName.FillsFreeSpace = true;
 
-            // The design's six columns; the rest stay one right-click away in the column header menu
-            var shown = new[]
-            {
-                olvColumnDisplayName, olvColumnDisplayVersion, olvColumnSize, olvColumnInstallDate,
-                olvColumnUninstallerKind, olvColumnIntegrity
-            };
-            var widths = new[] { 300, 110, 110, 110, 100, 220 };
+            ApplyFluentDensity();
+        }
+
+        /// <summary>
+        ///     Row height, columns and size map room for the chosen density. Comfortable is the design's two-line row;
+        ///     compact is one line per app with the publisher in a column of its own and a taller size map.
+        /// </summary>
+        private void ApplyFluentDensity()
+        {
+            var olv = uninstallerObjectListView;
+            var compact = ThemeManager.IsCompact;
+            olv.RowHeight = Dp(compact ? 36 : 48);
+
+            // The design's columns; the rest stay one right-click away in the column header menu
+            var shown = compact
+                ? new[]
+                {
+                    olvColumnDisplayName, olvColumnPublisher, olvColumnDisplayVersion, olvColumnSize,
+                    olvColumnInstallDate, olvColumnUninstallerKind, olvColumnIntegrity
+                }
+                : new[]
+                {
+                    olvColumnDisplayName, olvColumnDisplayVersion, olvColumnSize, olvColumnInstallDate,
+                    olvColumnUninstallerKind, olvColumnIntegrity
+                };
+            var widths = compact
+                ? new[] { 240, 150, 90, 100, 100, 80, 170 }
+                : new[] { 300, 110, 110, 110, 100, 220 };
             foreach (var column in olv.AllColumns)
             {
                 var index = Array.IndexOf(shown, column);
@@ -681,8 +703,34 @@ namespace BulkCrapUninstaller.Forms
                     column.Width = Dp(widths[index]);
                 }
             }
-            olvColumnDisplayName.FillsFreeSpace = true;
             olv.RebuildColumns();
+            ApplyFluentMapRoom();
+        }
+
+        /// <summary>
+        ///     Compact density gives the size map 100 design pixels more. The map keeps its height when the window
+        ///     is resized (Panel2 is the fixed one), so moving the splitter by the difference is enough.
+        /// </summary>
+        private void ApplyFluentMapRoom()
+        {
+            var split = splitContainerListAndMap;
+            if (split.Panel2Collapsed) return;
+
+            var extra = ThemeManager.IsCompact ? Dp(100) : 0;
+            if (extra == _fluentMapExtra) return;
+
+            var maximum = split.Height - split.SplitterWidth - split.Panel2MinSize;
+            var distance = Math.Clamp(split.SplitterDistance - (extra - _fluentMapExtra), split.Panel1MinSize, Math.Max(split.Panel1MinSize, maximum));
+            try
+            {
+                split.SplitterDistance = distance;
+                _fluentMapExtra = extra;
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                // Window too small for the move: the next density change or map toggle tries again
+                Console.WriteLine(ex);
+            }
         }
 
         private void SetupFluentHotkeys()
@@ -759,6 +807,13 @@ namespace BulkCrapUninstaller.Forms
                 _setMan.Selected.Subscribe((sender, args) => UpdateFluentCounts(), setting, this);
 
             ThemeManager.PaletteChanged += OnFluentPaletteChanged;
+            ThemeManager.DensityChanged += OnFluentDensityChanged;
+
+            // The map may be hidden when the density changes; it takes its room once it is shown again
+            _setMan.Selected.Subscribe((sender, args) =>
+            {
+                if (IsHandleCreated) BeginInvoke(new Action(ApplyFluentMapRoom));
+            }, x => x.ShowTreeMap, this);
 
             // BCU saves the list layout on close; give it back the classic one so Classic opens as it was
             FormClosing += (sender, args) =>
@@ -773,7 +828,17 @@ namespace BulkCrapUninstaller.Forms
                     Console.WriteLine(ex);
                 }
             };
-            FormClosed += (sender, args) => ThemeManager.PaletteChanged -= OnFluentPaletteChanged;
+            FormClosed += (sender, args) =>
+            {
+                ThemeManager.PaletteChanged -= OnFluentPaletteChanged;
+                ThemeManager.DensityChanged -= OnFluentDensityChanged;
+            };
+        }
+
+        private void OnFluentDensityChanged(object sender, EventArgs e)
+        {
+            ApplyFluentDensity();
+            uninstallerObjectListView.Invalidate();
         }
 
         private void OnFluentPaletteChanged(object sender, EventArgs e)

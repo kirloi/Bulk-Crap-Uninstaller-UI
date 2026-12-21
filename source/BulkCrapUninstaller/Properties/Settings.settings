@@ -239,5 +239,11 @@
     <Setting Name="UiTheme" Provider="PortableSettingsProvider.PortableSettingsProvider" Roaming="true" Type="BulkCrapUninstaller.Theming.ThemeMode" Scope="User">
       <Value Profile="(Default)">Classic</Value>
     </Setting>
+    <Setting Name="UiAccent" Provider="PortableSettingsProvider.PortableSettingsProvider" Roaming="true" Type="BulkCrapUninstaller.Theming.ThemeAccent" Scope="User">
+      <Value Profile="(Default)">System</Value>
+    </Setting>
+    <Setting Name="UiDensity" Provider="PortableSettingsProvider.PortableSettingsProvider" Roaming="true" Type="BulkCrapUninstaller.Theming.ThemeDensity" Scope="User">
+      <Value Profile="(Default)">Comfortable</Value>
+    </Setting>
   </Settings>
 </SettingsFile>

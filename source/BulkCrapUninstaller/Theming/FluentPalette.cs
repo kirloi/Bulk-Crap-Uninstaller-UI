@@ -87,7 +87,7 @@ namespace BulkCrapUninstaller.Theming
         public ApplicationListColors CategoryFills => new(Verified.Fill, Unverified.Fill, Invalid.Fill,
             Unregistered.Fill, WindowsFeature.Fill, StoreApp.Fill);
 
-        public static FluentPalette CreateDark()
+        public static FluentPalette CreateDark(ThemeAccent accent = ThemeAccent.System)
         {
             var p = new FluentPalette
             {
@@ -145,11 +145,11 @@ namespace BulkCrapUninstaller.Theming
                 },
                 TileText = Hex(0xFFFFFF)
             };
-            p.ApplySystemAccent(1);
+            p.ApplyAccent(accent, 1);
             return p;
         }
 
-        public static FluentPalette CreateLight()
+        public static FluentPalette CreateLight(ThemeAccent accent = ThemeAccent.System)
         {
             var p = new FluentPalette
             {
@@ -206,8 +206,33 @@ namespace BulkCrapUninstaller.Theming
                 },
                 TileText = Hex(0x3A3A3A)
             };
-            p.ApplySystemAccent(4);
+            p.ApplyAccent(accent, 4);
             return p;
+        }
+
+        /// <summary>
+        ///     The fixed accents come from the design: light pastels on the dark layer, darker shades of the same hue
+        ///     on the light one so white text stays readable on them. System keeps the Windows accent colour.
+        /// </summary>
+        private void ApplyAccent(ThemeAccent choice, int systemShadeIndex)
+        {
+            var fixedAccent = choice switch
+            {
+                ThemeAccent.Blue => IsDark ? 0x4CC2FF : 0x005FB8,
+                ThemeAccent.Green => IsDark ? 0x7CE0A6 : 0x0F7B3F,
+                ThemeAccent.Amber => IsDark ? 0xFFB86B : 0xB85C00,
+                ThemeAccent.Violet => IsDark ? 0xC7A6FF : 0x6B46C1,
+                _ => -1
+            };
+
+            if (fixedAccent < 0)
+            {
+                ApplySystemAccent(systemShadeIndex);
+                return;
+            }
+
+            Accent = Hex(fixedAccent);
+            AccentHover = IsDark ? ColorTools.Blend(Accent, Color.Black, 0.1) : ColorTools.Blend(Accent, Color.White, 0.1);
         }
 
         /// <summary>

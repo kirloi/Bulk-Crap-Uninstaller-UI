@@ -94,7 +94,8 @@ namespace BulkCrapUninstaller.Theming
     }
 
     /// <summary>
-    ///     Name column: checkbox, app icon (or a letter tile when there is none), name over publisher.
+    ///     Name column: checkbox, app icon (or a letter tile when there is none), name over publisher
+    ///     (name alone in compact density).
     /// </summary>
     internal sealed class AppNameRenderer : FluentCellRenderer
     {
@@ -126,14 +127,16 @@ namespace BulkCrapUninstaller.Theming
                 content.Width -= used;
             }
 
-            var tileSize = Px(lv, 32);
+            var compact = ThemeManager.IsCompact;
+            var tileSize = Px(lv, compact ? 24 : 32);
             var tile = new Rectangle(content.X, content.Y + (content.Height - tileSize) / 2, tileSize, tileSize);
-            DrawTile(g, lv, tile, entry, Px(lv, 8), 24);
+            DrawTile(g, lv, tile, entry, Px(lv, compact ? 6 : 8), compact ? 18 : 24);
 
             var textLeft = tile.Right + Px(lv, 12);
             var textBounds = new Rectangle(textLeft, content.Y, Math.Max(0, content.Right - textLeft - Px(lv, 4)), content.Height);
             var name = entry.DisplayName ?? string.Empty;
-            var publisher = entry.PublisherTrimmed;
+            // Compact rows have a Publisher column of their own
+            var publisher = compact ? null : entry.PublisherTrimmed;
 
             var nameFont = FluentFonts.BodyStrong;
             var subFont = FluentFonts.Caption;

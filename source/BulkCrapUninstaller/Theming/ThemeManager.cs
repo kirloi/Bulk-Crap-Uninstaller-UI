@@ -64,12 +64,20 @@ namespace BulkCrapUninstaller.Theming
 
         public static bool IsFluent => StartupMode != ThemeMode.Classic;
 
+        /// <summary>Row density of the app list, kept here so painting never has to read the settings.</summary>
+        public static ThemeDensity Density { get; private set; } = ThemeDensity.Comfortable;
+
+        public static bool IsCompact => Density == ThemeDensity.Compact;
+
         public static FluentPalette Palette { get; private set; } = FluentPalette.CreateLight();
 
         public static FluentToolStripRenderer Renderer { get; private set; }
 
         /// <summary>Raised on the UI thread after the palette changed and every open window was recoloured.</summary>
         public static event EventHandler PaletteChanged;
+
+        /// <summary>Raised on the UI thread after the density changed, for windows that lay out their lists by it.</summary>
+        public static event EventHandler DensityChanged;
 
         public static void Initialize()
         {
@@ -82,6 +90,7 @@ namespace BulkCrapUninstaller.Theming
 
             if (!IsFluent) return;
 
+            Density = Enum.IsDefined(Settings.Default.UiDensity) ? Settings.Default.UiDensity : ThemeDensity.Comfortable;
             _uiContext = SynchronizationContext.Current;
             Palette = ResolvePalette(StartupMode);
             Renderer = new FluentToolStripRenderer();
@@ -115,8 +124,16 @@ namespace BulkCrapUninstaller.Theming
         private static FluentPalette ResolvePalette(ThemeMode mode)
         {
             var dark = mode == ThemeMode.Dark || (mode == ThemeMode.System && IsSystemDark());
-            return dark ? FluentPalette.CreateDark() : FluentPalette.CreateLight();
+            var accent = Enum.IsDefined(Settings.Default.UiAccent) ? Settings.Default.UiAccent : ThemeAccent.System;
+            return dark ? FluentPalette.CreateDark(accent) : FluentPalette.CreateLight(accent);
         }
+
+        /// <summary>
+        ///     The Fluent look in use right now. A pending switch to Classic only takes effect after a restart,
+        ///     so until then accent changes still have to follow the look that is on screen.
+        /// </summary>
+        private static ThemeMode ActiveFluentMode =>
+            Settings.Default.UiTheme == ThemeMode.Classic ? StartupMode : Settings.Default.UiTheme;
 
         /// <summary>
         ///     Menu with the four looks, checked on the current one. Used under View and in the More menu.
@@ -139,12 +156,76 @@ namespace BulkCrapUninstaller.Theming
                 menu.DropDownItems.Add(item);
             }
 
+            menu.DropDownItems.Add(new ToolStripSeparator());
+
+            var accentMenu = new ToolStripMenuItem("Accent colour");
+            var accents = new (ThemeAccent Accent, string Text)[]
+            {
+                (ThemeAccent.System, "Follow Windows"),
+                (ThemeAccent.Blue, "Blue"),
+                (ThemeAccent.Green, "Green"),
+                (ThemeAccent.Amber, "Amber"),
+                (ThemeAccent.Violet, "Violet")
+            };
+            foreach (var choice in accents)
+            {
+                var item = new ToolStripMenuItem(choice.Text) { Tag = choice.Accent };
+                item.Click += (sender, args) => ChangeAccent(choice.Accent);
+                accentMenu.DropDownItems.Add(item);
+            }
+
+            var densityMenu = new ToolStripMenuItem("Density");
+            var densities = new (ThemeDensity Density, string Text)[]
+            {
+                (ThemeDensity.Comfortable, "Comfortable"),
+                (ThemeDensity.Compact, "Compact")
+            };
+            foreach (var choice in densities)
+            {
+                var item = new ToolStripMenuItem(choice.Text) { Tag = choice.Density };
+                item.Click += (sender, args) => ChangeDensity(choice.Density);
+                densityMenu.DropDownItems.Add(item);
+            }
+
+            menu.DropDownItems.Add(accentMenu);
+            menu.DropDownItems.Add(densityMenu);
+
             menu.DropDownOpening += (sender, args) =>
             {
-                foreach (ToolStripMenuItem item in menu.DropDownItems)
+                foreach (var item in menu.DropDownItems.OfType<ToolStripMenuItem>().Where(x => x.Tag is ThemeMode))
                     item.Checked = (ThemeMode)item.Tag == Settings.Default.UiTheme;
+
+                // Both only exist in the Fluent look; in Classic the choice is kept for when it is switched on
+                accentMenu.ToolTipText = densityMenu.ToolTipText = IsFluent ? null : "Applies to the Fluent look";
+                foreach (ToolStripMenuItem item in accentMenu.DropDownItems)
+                    item.Checked = (ThemeAccent)item.Tag == Settings.Default.UiAccent;
+                foreach (ToolStripMenuItem item in densityMenu.DropDownItems)
+                    item.Checked = (ThemeDensity)item.Tag == Settings.Default.UiDensity;
             };
             return menu;
+        }
+
+        public static void ChangeAccent(ThemeAccent accent)
+        {
+            if (Settings.Default.UiAccent == accent) return;
+
+            Settings.Default.UiAccent = accent;
+            Settings.Default.Save();
+
+            if (IsFluent)
+                SetPalette(ResolvePalette(ActiveFluentMode));
+        }
+
+        public static void ChangeDensity(ThemeDensity density)
+        {
+            if (Settings.Default.UiDensity == density) return;
+
+            Settings.Default.UiDensity = density;
+            Settings.Default.Save();
+
+            if (!IsFluent) return;
+            Density = density;
+            DensityChanged?.Invoke(null, EventArgs.Empty);
         }
 
         public static void ChangeTheme(ThemeMode mode, IWin32Window owner)

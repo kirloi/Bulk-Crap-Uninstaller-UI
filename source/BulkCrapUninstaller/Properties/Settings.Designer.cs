@@ -1121,5 +1121,33 @@ namespace BulkCrapUninstaller.Properties {
                 this["UiTheme"] = value;
             }
         }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Configuration.SettingsProviderAttribute(typeof(PortableSettingsProvider.PortableSettingsProvider))]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("System")]
+        [global::System.Configuration.SettingsManageabilityAttribute(global::System.Configuration.SettingsManageability.Roaming)]
+        public global::BulkCrapUninstaller.Theming.ThemeAccent UiAccent {
+            get {
+                return ((global::BulkCrapUninstaller.Theming.ThemeAccent)(this["UiAccent"]));
+            }
+            set {
+                this["UiAccent"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Configuration.SettingsProviderAttribute(typeof(PortableSettingsProvider.PortableSettingsProvider))]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("Comfortable")]
+        [global::System.Configuration.SettingsManageabilityAttribute(global::System.Configuration.SettingsManageability.Roaming)]
+        public global::BulkCrapUninstaller.Theming.ThemeDensity UiDensity {
+            get {
+                return ((global::BulkCrapUninstaller.Theming.ThemeDensity)(this["UiDensity"]));
+            }
+            set {
+                this["UiDensity"] = value;
+            }
+        }
     }
 }
