@@ -1107,5 +1107,19 @@ namespace BulkCrapUninstaller.Properties {
                 this["UninstallerListDoubleClickAction"] = value;
             }
         }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Configuration.SettingsProviderAttribute(typeof(PortableSettingsProvider.PortableSettingsProvider))]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("Classic")]
+        [global::System.Configuration.SettingsManageabilityAttribute(global::System.Configuration.SettingsManageability.Roaming)]
+        public global::BulkCrapUninstaller.Theming.ThemeMode UiTheme {
+            get {
+                return ((global::BulkCrapUninstaller.Theming.ThemeMode)(this["UiTheme"]));
+            }
+            set {
+                this["UiTheme"] = value;
+            }
+        }
     }
 }

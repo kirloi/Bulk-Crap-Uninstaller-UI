@@ -236,5 +236,8 @@
     <Setting Name="UninstallerListDoubleClickAction" Provider="PortableSettingsProvider.PortableSettingsProvider" Roaming="true" Type="BulkCrapUninstaller.Forms.UninstallerListDoubleClickAction" Scope="User">
       <Value Profile="(Default)">OpenProperties</Value>
     </Setting>
+    <Setting Name="UiTheme" Provider="PortableSettingsProvider.PortableSettingsProvider" Roaming="true" Type="BulkCrapUninstaller.Theming.ThemeMode" Scope="User">
+      <Value Profile="(Default)">Classic</Value>
+    </Setting>
   </Settings>
 </SettingsFile>
