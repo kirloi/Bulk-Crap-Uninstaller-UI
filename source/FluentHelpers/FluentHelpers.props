@@ -1,0 +1,24 @@
+<Project>
+	<!-- BCU's Fluent look for the helper programs with windows of their own: the same files, compiled into each -->
+	<ItemGroup>
+		<Compile Include="$(MSBuildThisFileDirectory)HelperSettings.cs" Link="Theming\HelperSettings.cs" />
+		<Compile Include="$(MSBuildThisFileDirectory)..\BulkCrapUninstaller\Theming\FluentCellRenderer.cs" Link="Theming\FluentCellRenderer.cs" />
+		<Compile Include="$(MSBuildThisFileDirectory)..\BulkCrapUninstaller\Theming\FluentControlPainters.cs" Link="Theming\FluentControlPainters.cs" />
+		<Compile Include="$(MSBuildThisFileDirectory)..\BulkCrapUninstaller\Theming\FluentControls.cs" Link="Theming\FluentControls.cs" />
+		<Compile Include="$(MSBuildThisFileDirectory)..\BulkCrapUninstaller\Theming\FluentFonts.cs" Link="Theming\FluentFonts.cs" />
+		<Compile Include="$(MSBuildThisFileDirectory)..\BulkCrapUninstaller\Theming\FluentMenus.cs" Link="Theming\FluentMenus.cs" />
+		<Compile Include="$(MSBuildThisFileDirectory)..\BulkCrapUninstaller\Theming\FluentMessageBox.cs" Link="Theming\FluentMessageBox.cs" />
+		<Compile Include="$(MSBuildThisFileDirectory)..\BulkCrapUninstaller\Theming\FluentNative.cs" Link="Theming\FluentNative.cs" />
+		<Compile Include="$(MSBuildThisFileDirectory)..\BulkCrapUninstaller\Theming\FluentPalette.cs" Link="Theming\FluentPalette.cs" />
+		<Compile Include="$(MSBuildThisFileDirectory)..\BulkCrapUninstaller\Theming\FluentToolStripRenderer.cs" Link="Theming\FluentToolStripRenderer.cs" />
+		<Compile Include="$(MSBuildThisFileDirectory)..\BulkCrapUninstaller\Theming\FluentWindowPainters.cs" Link="Theming\FluentWindowPainters.cs" />
+		<Compile Include="$(MSBuildThisFileDirectory)..\BulkCrapUninstaller\Theming\ThemeManager.cs" Link="Theming\ThemeManager.cs" />
+		<Compile Include="$(MSBuildThisFileDirectory)..\BulkCrapUninstaller\Theming\ThemeMode.cs" Link="Theming\ThemeMode.cs" />
+		<Compile Include="$(MSBuildThisFileDirectory)..\BulkCrapUninstaller\Theming\ThemeOptions.cs" Link="Theming\ThemeOptions.cs" />
+		<Compile Include="$(MSBuildThisFileDirectory)..\BulkCrapUninstaller\Theming\ThemeUndo.cs" Link="Theming\ThemeUndo.cs" />
+	</ItemGroup>
+	<ItemGroup>
+		<ProjectReference Include="$(MSBuildThisFileDirectory)..\ObjectListView\ObjectListView.csproj" />
+		<Using Include="BulkCrapUninstaller.MessageBox" Alias="MessageBox" />
+	</ItemGroup>
+</Project>

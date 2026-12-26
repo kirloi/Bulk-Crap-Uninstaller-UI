@@ -27,6 +27,7 @@ namespace UninstallerAutomatizer
             {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
+                BulkCrapUninstaller.Theming.ThemeManager.Initialize();
 
                 Application.Run(new MainWindow());
 

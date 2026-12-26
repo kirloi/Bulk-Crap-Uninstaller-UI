@@ -28,7 +28,8 @@ namespace BulkCrapUninstaller.Forms
     /// <summary>
     ///     The Fluent layout of the main window. Everything here sits on top of BCU's own controls and
     ///     handlers: the new buttons run the same commands, the chips change the same settings.
-    ///     In the Classic theme only the View › Theme menu is added.
+    ///     In the Classic theme only the View › Theme menu is added. Every change records how to undo it, so the
+    ///     two looks swap while the program runs.
     /// </summary>
     partial class MainWindow : IFluentForm
     {
@@ -91,10 +92,15 @@ namespace BulkCrapUninstaller.Forms
         private Panel _fluentMapHeader;
         private FluentLabel _fluentMapSummary;
         private FluentLegend _fluentMapLegend;
-        private ContextMenuStrip _fluentMoreMenu;
         private long _fluentLargestSize;
         private bool _fluentSelectionQueued;
         private int _fluentMapExtra;
+
+        /// <summary>What to run, last change first, to get the classic window back.</summary>
+        private readonly Stack<Action> _fluentUndo = new();
+
+        /// <summary>Marks the Fluent layout's setting handlers, so they can be removed without touching BCU's own.</summary>
+        private readonly object _fluentTag = new();
 
         /// <summary>
         ///     Called once, at the end of the constructor.
@@ -104,13 +110,36 @@ namespace BulkCrapUninstaller.Forms
             ThemeManager.Initialize();
 
             viewToolStripMenuItem.DropDownItems.Add(new ToolStripSeparator());
-            viewToolStripMenuItem.DropDownItems.Add(ThemeManager.CreateThemeMenu(() => this));
+            viewToolStripMenuItem.DropDownItems.Add(ThemeManager.CreateThemeMenu());
 
-            if (!ThemeManager.IsFluent) return;
+            if (ThemeManager.IsFluent)
+                ThemeManager.ApplyToForm(this);
+        }
 
-            // The constructor set the classic renderer; the Fluent one replaces it for every strip
-            ToolStripManager.Renderer = ThemeManager.Renderer;
-            ThemeManager.ApplyToForm(this);
+        /// <summary>Set a value and remember the one it replaces.</summary>
+        private void Swap<T>(Func<T> getter, Action<T> setter, T value)
+        {
+            var old = getter();
+            setter(value);
+            _fluentUndo.Push(() => setter(old));
+        }
+
+        /// <summary>
+        ///     Remember which controls a container holds and in which order. Undoing takes the Fluent ones out and
+        ///     puts BCU's back in their places.
+        /// </summary>
+        private void KeepChildren(Control container)
+        {
+            var children = container.Controls.Cast<Control>().ToList();
+            _fluentUndo.Push(() =>
+            {
+                foreach (var added in container.Controls.Cast<Control>().Except(children).ToList())
+                    container.Controls.Remove(added);
+                foreach (var child in children.Where(x => x.Parent != container))
+                    container.Controls.Add(child);
+                for (var i = 0; i < children.Count; i++)
+                    container.Controls.SetChildIndex(children[i], i);
+            });
         }
 
         private int Dp(int designPixels) => LogicalToDeviceUnits(designPixels);
@@ -120,12 +149,15 @@ namespace BulkCrapUninstaller.Forms
         public void ApplyFluentLayout()
         {
             _classicListState = uninstallerObjectListView.SaveState();
+            _fluentUndo.Push(RestoreClassicList);
             _fluentToolTip = new ToolTip(components);
-
-            HideClassicChrome();
 
             SuspendLayout();
             splitContainer1.Panel2.SuspendLayout();
+
+            foreach (var container in new[] { this, splitContainer1.Panel2, splitContainerListAndMap.Panel2, statusStrip1.Parent }.Distinct())
+                KeepChildren(container);
+            HideClassicChrome();
 
             BuildTopBar();
             BuildNavPane();
@@ -160,14 +192,64 @@ namespace BulkCrapUninstaller.Forms
             page.Controls.SetChildIndex(_fluentChips, 2);
             page.Controls.SetChildIndex(_fluentCommands, 3);
             page.Controls.SetChildIndex(_fluentHeader, 4);
-            page.Padding = new Padding(Dp(28), Dp(20), Dp(28), Dp(16));
+            // BCU may be holding the window locked while it loads, by disabling everything directly in it. The menu bar
+            // is no longer there to be unlocked, so the bar it sits in takes the lock over.
+            var unlocked = menuStrip.Enabled;
+            foreach (var bar in new Control[] { _fluentTopBar, _fluentNav, _fluentDetails }) bar.Enabled = unlocked;
+            menuStrip.Enabled = true;
+            _fluentUndo.Push(() => menuStrip.Enabled = _fluentTopBar.Enabled);
+
+            Swap(() => page.Padding, x => page.Padding = x, new Padding(Dp(28), Dp(20), Dp(28), Dp(16)));
 
             splitContainer1.Panel2.ResumeLayout(true);
             ResumeLayout(true);
 
             HookFluentEvents();
+            // At start BCU sends every setting once the window loads. Switching later, ask for ours now.
+            if (IsHandleCreated)
+                _setMan.Selected.SendUpdates(_fluentTag);
+
             UpdateFluentCounts();
+            UpdateFluentListSummary();
             UpdateFluentSelection();
+        }
+
+        public void RemoveFluentLayout()
+        {
+            var added = new Control[]
+            {
+                _fluentTopBar, _fluentNav, _fluentDetails, _fluentHeader, _fluentCommands, _fluentChips, _fluentSelectionHost,
+                _fluentMapHeader, _fluentMapLegend
+            };
+
+            SuspendLayout();
+            splitContainer1.Panel2.SuspendLayout();
+            _setMan.Selected.RemoveHandlers(_fluentTag);
+            while (_fluentUndo.Count > 0)
+                _fluentUndo.Pop()();
+
+            foreach (var control in added) control.Dispose();
+            _fluentToolTip.Dispose();
+            _fluentNavViews.Clear();
+            _fluentNav = null;
+            _fluentSelectionBar = null;
+            _fluentSubtitle = null;
+            _classicListState = null;
+
+            // The settings decide which classic bars show, as they do at start
+            toolStrip.Visible = _setMan.Selected.Settings.ToolbarsShowToolbar;
+            RefreshSidebarVisibility(this, EventArgs.Empty);
+            splitContainer1.Panel2.ResumeLayout(true);
+            ResumeLayout(true);
+
+            // Once the theme has put the colours back: BCU's system style setting, and the row colours it gives new rows
+            BeginInvoke(new Action(() =>
+            {
+                if (IsDisposed || ThemeManager.IsFluent) return;
+                _styleController.SetStyles(_setMan.Selected.Settings.WindowUseSystemTheme);
+                _listView.RefreshList();
+                treeMap1.Invalidate();
+            }));
         }
 
         public void ApplyFluentColors(FluentPalette p)
@@ -181,6 +263,7 @@ namespace BulkCrapUninstaller.Forms
             splitContainerListAndMap.Panel1.BackColor = p.Layer;
             splitContainerListAndMap.Panel2.BackColor = p.Layer;
             listViewPanel.BackColor = p.Layer;
+            menuStrip.BackColor = p.Window;
             _fluentHeader.BackColor = p.Layer;
             _fluentCommands.BackColor = p.Layer;
             _fluentChips.BackColor = p.Layer;
@@ -201,47 +284,55 @@ namespace BulkCrapUninstaller.Forms
         #region Building the layout
 
         /// <summary>
-        ///     The menu bar, toolbar and settings sidebar give way to the top bar, command bar and chips.
-        ///     They stay in the window, hidden, because BCU still reads and updates them.
+        ///     The toolbar and settings sidebar give way to the command bar and chips. They stay in the window,
+        ///     hidden, because BCU still reads and updates them. The menu bar moves into the top bar, and the
+        ///     entries that show or hide the old bars now act on what took their place.
         /// </summary>
         private void HideClassicChrome()
         {
-            KeepHidden(menuStrip);
             KeepHidden(toolStrip);
             KeepHidden(settingsSidebarPanel);
 
-            foreach (var item in new ToolStripItem[]
-                     {
-                         displayToolbarToolStripMenuItem, displaySettingsToolStripMenuItem, useSystemThemeToolStripMenuItem,
-                         showColorLegendToolStripMenuItem, searchToolStripMenuItem
-                     })
-                item.Available = false;
+            Swap(() => displaySettingsToolStripMenuItem.Text, x => displaySettingsToolStripMenuItem.Text = x, "Show &filters");
+            Swap(() => useSystemThemeToolStripMenuItem.Enabled, x => useSystemThemeToolStripMenuItem.Enabled = x, false);
+            Swap(() => useSystemThemeToolStripMenuItem.ToolTipText, x => useSystemThemeToolStripMenuItem.ToolTipText = x, "Only changes the Classic look");
 
-            // The size map legend takes the floating legend's place
-            _setMan.Selected.Settings.UninstallerListShowLegend = false;
+            // The size map's legend takes the floating legend's place. An empty region hides the window and lets
+            // clicks through while its setting, which Classic shares, stays as the user left it.
+            var region = new Region();
+            region.MakeEmpty();
+            Swap(() => _listLegendWindow.Region, x => _listLegendWindow.Region = x, region);
+
+            Swap(() => listViewPanel.BorderStyle, x => listViewPanel.BorderStyle = x, BorderStyle.None);
         }
 
-        private static void KeepHidden(Control control)
+        private void KeepHidden(Control control)
         {
-            control.Visible = false;
-            control.VisibleChanged += (sender, args) =>
+            void Hide(object sender, EventArgs args)
             {
                 if (control.Visible) control.Visible = false;
-            };
+            }
+
+            control.Visible = false;
+            control.VisibleChanged += Hide;
+            _fluentUndo.Push(() => control.VisibleChanged -= Hide);
         }
 
         private void BuildTopBar()
         {
             _fluentTopBar = new Panel { Dock = DockStyle.Top, Height = Dp(48) };
 
-            var appName = new FluentLabel
+            // BCU's own menu bar, not a copy: its shortcuts, access keys and states keep working
+            Swap(() => menuStrip.Dock, x => menuStrip.Dock = x, DockStyle.None);
+            Swap(() => menuStrip.AutoSize, x => menuStrip.AutoSize = x, false);
+            Swap(() => menuStrip.CanOverflow, x => menuStrip.CanOverflow = x, true);
+            Swap(() => menuStrip.Padding, x => menuStrip.Padding = x, Padding.Empty);
+            foreach (ToolStripItem item in menuStrip.Items)
             {
-                Text = "Bulk Crap Uninstaller",
-                Font = FluentFonts.Caption,
-                ForeGetter = p => p.TextSecondary,
-                AutoSize = false,
-                TextAlign = ContentAlignment.MiddleLeft
-            };
+                // Entries that don't fit a narrow window move under a » button instead of being cut off
+                Swap(() => item.Overflow, x => item.Overflow = x, ToolStripItemOverflow.AsNeeded);
+                Swap(() => item.Padding, x => item.Padding = x, new Padding(Dp(6), Dp(6), Dp(6), Dp(6)));
+            }
 
             _fluentSearch = new FluentSearchBox { Height = Dp(32) };
             _fluentSearch.TextChanged += OnFluentSearchChanged;
@@ -253,14 +344,23 @@ namespace BulkCrapUninstaller.Forms
                     uninstallerObjectListView.SelectedIndex = 0;
             };
 
-            _fluentTopBar.Controls.Add(appName);
+            _fluentTopBar.Controls.Add(menuStrip);
             _fluentTopBar.Controls.Add(_fluentSearch);
             _fluentTopBar.Layout += (sender, args) =>
             {
-                var width = Math.Min(Dp(480), Math.Max(Dp(200), _fluentTopBar.Width - Dp(480)));
-                var left = Math.Max(Dp(240), (_fluentTopBar.Width - width) / 2);
-                _fluentSearch.Bounds = new Rectangle(left, (_fluentTopBar.Height - Dp(32)) / 2, width, Dp(32));
-                appName.Bounds = new Rectangle(Dp(16), 0, Math.Max(0, left - Dp(32)), _fluentTopBar.Height);
+                if (menuStrip.Parent != _fluentTopBar) return;
+
+                // The menu takes what it needs and the search box the rest, in the middle when there is room
+                var bar = _fluentTopBar.ClientSize;
+                var wanted = menuStrip.Items.Cast<ToolStripItem>().Where(x => x.Available).Sum(x => x.GetPreferredSize(Size.Empty).Width + x.Margin.Horizontal) + Dp(4);
+                var menuWidth = Math.Max(Dp(80), Math.Min(wanted, bar.Width - Dp(200 + 36)));
+                var menuHeight = Dp(34);
+                menuStrip.Bounds = new Rectangle(Dp(8), (bar.Height - menuHeight) / 2, menuWidth, menuHeight);
+
+                var free = menuStrip.Right + Dp(16);
+                var width = Math.Max(Dp(120), Math.Min(Dp(480), bar.Width - free - Dp(12)));
+                var left = Math.Max(free, Math.Min((bar.Width - width) / 2, bar.Width - width - Dp(12)));
+                _fluentSearch.Bounds = new Rectangle(left, (bar.Height - Dp(32)) / 2, width, Dp(32));
             };
         }
 
@@ -405,7 +505,9 @@ namespace BulkCrapUninstaller.Forms
                 Enabled = source.Enabled,
                 AutoSize = true
             };
-            source.EnabledChanged += (sender, args) => button.Enabled = source.Enabled;
+            void Follow(object sender, EventArgs args) => button.Enabled = source.Enabled;
+            source.EnabledChanged += Follow;
+            _fluentUndo.Push(() => source.EnabledChanged -= Follow);
             button.Click += (sender, args) => source.PerformClick();
             _fluentToolTip.SetToolTip(button, iconOnly ? label : string.IsNullOrEmpty(source.ToolTipText) ? null : source.ToolTipText);
             return button;
@@ -427,7 +529,7 @@ namespace BulkCrapUninstaller.Forms
             };
             _fluentSizeMapButton.Click += (sender, args) =>
                 _setMan.Selected.Settings.ShowTreeMap = !_setMan.Selected.Settings.ShowTreeMap;
-            _setMan.Selected.Subscribe((sender, args) => _fluentSizeMapButton.Checked = args.NewValue, x => x.ShowTreeMap, this);
+            _setMan.Selected.Subscribe((sender, args) => _fluentSizeMapButton.Checked = args.NewValue, x => x.ShowTreeMap, _fluentTag);
 
             _fluentReloadButton = ProxyButton(toolStripButton1, FluentIcons.Refresh);
             _fluentReloadButton.ButtonStyle = FluentButtonStyle.Standard;
@@ -459,11 +561,6 @@ namespace BulkCrapUninstaller.Forms
                 Margin = new Padding(0)
             };
 
-            var more = new FluentButton { Text = "More", Glyph = FluentIcons.More, IconOnly = true, AutoSize = true };
-            _fluentToolTip.SetToolTip(more, "More");
-            _fluentMoreMenu = FluentMenus.CreateMirror(() => menuStrip.Items.Cast<ToolStripItem>());
-            more.Click += (sender, args) => FluentMenus.ShowBelow(_fluentMoreMenu, more);
-
             FluentSeparator Separator() => new() { Size = new Size(Dp(17), Dp(36)) };
 
             _fluentCommands.Controls.AddRange(new Control[]
@@ -477,9 +574,9 @@ namespace BulkCrapUninstaller.Forms
                 ProxyButton(toolStripButtonSelNone, FluentIcons.ClearSelection, iconOnly: true),
                 Separator(),
                 ProxyButton(toolStripButtonTarget, FluentIcons.Location, "Target an app…"),
-                ProxyButton(toolStripButtonProperties, FluentIcons.Info),
-                more
+                ProxyButton(toolStripButtonProperties, FluentIcons.Info)
             });
+            _setMan.Selected.Subscribe((sender, args) => _fluentCommands.Visible = args.NewValue, x => x.ToolbarsShowToolbar, _fluentTag);
         }
 
         private void BuildChips()
@@ -505,7 +602,7 @@ namespace BulkCrapUninstaller.Forms
                 var property = (System.Reflection.PropertyInfo)((MemberExpression)setting.Body).Member;
                 chip.Click += (sender, args) =>
                     property.SetValue(_setMan.Selected.Settings, !getter(_setMan.Selected.Settings));
-                _setMan.Selected.Subscribe((sender, args) => chip.Checked = args.NewValue, setting, this);
+                _setMan.Selected.Subscribe((sender, args) => chip.Checked = args.NewValue, setting, _fluentTag);
                 return chip;
             }
 
@@ -532,6 +629,8 @@ namespace BulkCrapUninstaller.Forms
                 Chip("Store apps", x => x.FilterShowStoreApps),
                 _fluentAdvancedChip
             });
+            _fluentAdvancedChip.Checked = IsAdvancedFilteringEnabled;
+            _setMan.Selected.Subscribe((sender, args) => _fluentChips.Visible = args.NewValue, x => x.ToolbarsShowSettings, _fluentTag);
         }
 
         private void BuildSelectionBar()
@@ -608,7 +707,7 @@ namespace BulkCrapUninstaller.Forms
         private void BuildSizeMap()
         {
             var mapPanel = splitContainerListAndMap.Panel2;
-            mapPanel.Padding = new Padding(0, Dp(12), 0, 0);
+            Swap(() => mapPanel.Padding, x => mapPanel.Padding = x, new Padding(0, Dp(12), 0, 0));
 
             _fluentMapHeader = new Panel { Dock = DockStyle.Top, Height = Dp(38) };
             var title = new FluentLabel { Text = "Size map", Font = FluentFonts.BodyStrong, AutoSize = true };
@@ -643,29 +742,59 @@ namespace BulkCrapUninstaller.Forms
             mapPanel.Controls.SetChildIndex(treeMap1, 0);
             mapPanel.Controls.SetChildIndex(_fluentMapLegend, 1);
             mapPanel.Controls.SetChildIndex(_fluentMapHeader, 2);
-            treeMap1.Dock = DockStyle.Fill;
-
-            treeMap1.CustomPainter = (g, bounds, rectangles, selected) =>
-                FluentTreeMapPainter.Paint(treeMap1, g, bounds, rectangles, selected);
+            Swap(() => treeMap1.Dock, x => treeMap1.Dock = x, DockStyle.Fill);
+            Swap(() => treeMap1.BackColor, x => treeMap1.BackColor = x, treeMap1.BackColor);
+            Swap(() => treeMap1.CustomPainter, x => treeMap1.CustomPainter = x, (g, bounds, rectangles, selected) =>
+                FluentTreeMapPainter.Paint(treeMap1, g, bounds, rectangles, selected));
+            _setMan.Selected.Subscribe((sender, args) => _fluentMapLegend.Visible = args.NewValue, x => x.UninstallerListShowLegend, _fluentTag);
         }
 
         private void SetupFluentList()
         {
             var olv = uninstallerObjectListView;
+            // Before the theme changes any of these, so the values kept are BCU's
+            ThemeUndo.Keep(olv, "BorderStyle", "RowHeight", "DefaultRenderer", "Font");
+            Swap(() => olv.HeaderMinimumHeight, x => olv.HeaderMinimumHeight = x, Dp(36));
             olv.BorderStyle = BorderStyle.None;
-            olv.HeaderMinimumHeight = Dp(36);
             olv.Font = FluentFonts.Small;
             olv.DefaultRenderer = new FluentCellRenderer();
 
-            olvColumnDisplayName.Renderer = new AppNameRenderer();
-            olvColumnSize.Renderer = new SizeBarRenderer(() => _fluentLargestSize);
-            olvColumnUninstallerKind.Renderer = new TypePillRenderer();
-            olvColumnUninstallerKind.Text = "Type";
-            olvColumnIntegrity.Renderer = new StatusPillRenderer();
-            olvColumnIntegrity.Text = "Status";
-            olvColumnDisplayName.FillsFreeSpace = true;
+            void Render(BrightIdeasSoftware.OLVColumn column, BrightIdeasSoftware.IRenderer renderer, string title = null)
+            {
+                Swap(() => column.Renderer, x => column.Renderer = x, renderer);
+                if (title != null) Swap(() => column.Text, x => column.Text = x, title);
+            }
+
+            Render(olvColumnDisplayName, new AppNameRenderer());
+            Render(olvColumnSize, new SizeBarRenderer(() => _fluentLargestSize));
+            Render(olvColumnUninstallerKind, new TypePillRenderer(), "Type");
+            Render(olvColumnIntegrity, new StatusPillRenderer(), "Status");
+            // BCU shows this column again when its certificate check ends; Fluent has the Status pills for that
+            Swap(() => _certificateColumnWasEnabled, x => _certificateColumnWasEnabled = x, false);
+            Swap(() => olvColumnDisplayName.FreeSpaceProportion, x => olvColumnDisplayName.FreeSpaceProportion = x, 1);
+            foreach (var column in olv.AllColumns)
+                Swap(() => column.IsVisible, x => column.IsVisible = x, column.IsVisible);
 
             ApplyFluentDensity();
+        }
+
+        /// <summary>The columns, widths and sort order the list had in Classic.</summary>
+        private void RestoreClassicList()
+        {
+            try
+            {
+                uninstallerObjectListView.RestoreState(_classicListState);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.Runtime.Serialization.SerializationException)
+            {
+                Console.WriteLine(ex);
+            }
+
+            // The layout also holds these two, which BCU's settings decide and may have changed since
+            var settings = _setMan.Selected.Settings;
+            olvColumnRating.IsVisible = settings.MiscUserRatings;
+            uninstallerObjectListView.ShowGroups = settings.UninstallerListUseGroups;
+            uninstallerObjectListView.RebuildColumns();
         }
 
         /// <summary>
@@ -713,10 +842,13 @@ namespace BulkCrapUninstaller.Forms
         /// </summary>
         private void ApplyFluentMapRoom()
         {
-            var split = splitContainerListAndMap;
-            if (split.Panel2Collapsed) return;
+            if (!ThemeManager.IsFluent || splitContainerListAndMap.Panel2Collapsed) return;
+            SetFluentMapRoom(ThemeManager.IsCompact ? Dp(100) : 0);
+        }
 
-            var extra = ThemeManager.IsCompact ? Dp(100) : 0;
+        private void SetFluentMapRoom(int extra)
+        {
+            var split = splitContainerListAndMap;
             if (extra == _fluentMapExtra) return;
 
             var maximum = split.Height - split.SplitterWidth - split.Panel2MinSize;
@@ -735,19 +867,18 @@ namespace BulkCrapUninstaller.Forms
 
         private void SetupFluentHotkeys()
         {
-            // Ctrl+F and F3 opened the sidebar's search; they now go to the search box in the top bar
-            var replaced = globalHotkeys1
-                .Where(h => !h.Alt && !h.Shift && ((h.KeyCode == Keys.F && h.Ctrl) || (h.KeyCode == Keys.F3 && !h.Ctrl)))
-                .ToList();
-            foreach (var hotkey in replaced)
-                globalHotkeys1.Remove(hotkey);
+            // Ctrl+F, F3 and the menu's Search opened the sidebar's search; they now go to the search box in the top bar
+            void Search(object sender, EventArgs args) => _fluentSearch.FocusBox();
+            foreach (var hotkey in globalHotkeys1
+                         .Where(h => !h.Alt && !h.Shift && ((h.KeyCode == Keys.F && h.Ctrl) || (h.KeyCode == Keys.F3 && !h.Ctrl))))
+                Swap(() => hotkey.EventHandler, x => hotkey.EventHandler = x, Search);
 
-            globalHotkeys1.Add(new HotkeyEntry(Keys.F, false, true, false, (sender, args) => _fluentSearch.FocusBox(), null));
-            globalHotkeys1.Add(new HotkeyEntry(Keys.F3, false, false, false, (sender, args) => _fluentSearch.FocusBox(), null));
+            searchToolStripMenuItem.Click += Search;
+            _fluentUndo.Push(() => searchToolStripMenuItem.Click -= Search);
         }
 
         /// <summary>
-        ///     The sidebar options without a chip, under More › View.
+        ///     The sidebar options without a chip, under View.
         /// </summary>
         private void AddViewOptionsMenu()
         {
@@ -756,7 +887,7 @@ namespace BulkCrapUninstaller.Forms
             void Option(string text, Expression<Func<Settings, bool>> setting)
             {
                 var item = new ToolStripMenuItem(text);
-                _setMan.Selected.BindControl(item, setting, this);
+                _setMan.Selected.BindControl(item, setting, _fluentTag);
                 options.DropDownItems.Add(item);
             }
 
@@ -769,8 +900,18 @@ namespace BulkCrapUninstaller.Forms
             Option("Check certificates", x => x.AdvancedTestCertificates);
             Option("Find missing uninstallers", x => x.AdvancedTestInvalid);
 
+            var line = new ToolStripSeparator();
             viewToolStripMenuItem.DropDownItems.Insert(0, options);
-            viewToolStripMenuItem.DropDownItems.Insert(1, new ToolStripSeparator());
+            viewToolStripMenuItem.DropDownItems.Insert(1, line);
+            _fluentUndo.Push(() =>
+            {
+                // Taking an item off its menu before disposing keeps the menu's own list right
+                foreach (var item in new ToolStripItem[] { options, line })
+                {
+                    viewToolStripMenuItem.DropDownItems.Remove(item);
+                    item.Dispose();
+                }
+            });
         }
 
         #endregion
@@ -782,21 +923,36 @@ namespace BulkCrapUninstaller.Forms
             var olv = uninstallerObjectListView;
             olv.SelectionChanged += QueueFluentSelectionUpdate;
             olv.ItemChecked += QueueFluentSelectionUpdate;
-            olv.ItemsChanged += (sender, args) => UpdateFluentListSummary();
-            _listView.ListRefreshIsRunningChanged += (sender, args) => this.SafeInvoke(() =>
+            olv.ItemsChanged += OnFluentItemsChanged;
+            _listView.ListRefreshIsRunningChanged += OnFluentListRefresh;
+            advancedFilters1.CurrentListChanged += OnFluentFilterListChanged;
+            ThemeManager.PaletteChanged += OnFluentPaletteChanged;
+            ThemeManager.DensityChanged += OnFluentDensityChanged;
+            FormClosing += OnFluentClosing;
+            FormClosed += OnFluentClosed;
+            Resize += OnFluentResize;
+            OnFluentResize(this, EventArgs.Empty);
+            _fluentUndo.Push(() =>
             {
-                UpdateFluentCounts();
-                UpdateFluentListSummary();
+                olv.SelectionChanged -= QueueFluentSelectionUpdate;
+                olv.ItemChecked -= QueueFluentSelectionUpdate;
+                olv.ItemsChanged -= OnFluentItemsChanged;
+                _listView.ListRefreshIsRunningChanged -= OnFluentListRefresh;
+                advancedFilters1.CurrentListChanged -= OnFluentFilterListChanged;
+                ThemeManager.PaletteChanged -= OnFluentPaletteChanged;
+                ThemeManager.DensityChanged -= OnFluentDensityChanged;
+                FormClosing -= OnFluentClosing;
+                FormClosed -= OnFluentClosed;
+                Resize -= OnFluentResize;
+                if (!splitContainerListAndMap.Panel2Collapsed) SetFluentMapRoom(0);
+                _fluentMapExtra = 0;
             });
 
-            advancedFilters1.CurrentListChanged += (sender, args) =>
-            {
-                _fluentAdvancedChip.Checked = IsAdvancedFilteringEnabled;
-                _fluentNav.Invalidate();
-            };
-
             // BCU flips every button between system and standard styles with this setting; the theme puts them back
-            _setMan.Selected.Subscribe((sender, args) => ThemeManager.ApplyToForm(this), x => x.WindowUseSystemTheme, this);
+            _setMan.Selected.Subscribe((sender, args) =>
+            {
+                if (IsHandleCreated) BeginInvoke(new Action(() => ThemeManager.ApplyToForm(this)));
+            }, x => x.WindowUseSystemTheme, _fluentTag);
 
             foreach (var setting in new Expression<Func<Settings, bool>>[]
                      {
@@ -804,35 +960,45 @@ namespace BulkCrapUninstaller.Forms
                          x => x.FilterShowUpdates, x => x.FilterShowSystemComponents, x => x.FilterShowProtected,
                          x => x.AdvancedDisplayOrphans, x => x.FilterShowTweaks
                      })
-                _setMan.Selected.Subscribe((sender, args) => UpdateFluentCounts(), setting, this);
-
-            ThemeManager.PaletteChanged += OnFluentPaletteChanged;
-            ThemeManager.DensityChanged += OnFluentDensityChanged;
+                _setMan.Selected.Subscribe((sender, args) => UpdateFluentCounts(), setting, _fluentTag);
 
             // The map may be hidden when the density changes; it takes its room once it is shown again
             _setMan.Selected.Subscribe((sender, args) =>
             {
                 if (IsHandleCreated) BeginInvoke(new Action(ApplyFluentMapRoom));
-            }, x => x.ShowTreeMap, this);
+            }, x => x.ShowTreeMap, _fluentTag);
+        }
 
-            // BCU saves the list layout on close; give it back the classic one so Classic opens as it was
-            FormClosing += (sender, args) =>
-            {
-                if (args.Cancel || _classicListState == null) return;
-                try
-                {
-                    uninstallerObjectListView.RestoreState(_classicListState);
-                }
-                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.Runtime.Serialization.SerializationException)
-                {
-                    Console.WriteLine(ex);
-                }
-            };
-            FormClosed += (sender, args) =>
-            {
-                ThemeManager.PaletteChanged -= OnFluentPaletteChanged;
-                ThemeManager.DensityChanged -= OnFluentDensityChanged;
-            };
+        /// <summary>In a narrow window the list needs the room more than the details do.</summary>
+        private void OnFluentResize(object sender, EventArgs e)
+        {
+            if (WindowState != FormWindowState.Minimized) _fluentDetails.Visible = ClientSize.Width >= Dp(1000);
+        }
+
+        private void OnFluentItemsChanged(object sender, EventArgs e) => UpdateFluentListSummary();
+
+        private void OnFluentListRefresh(object sender, EventArgs e) => this.SafeInvoke(() =>
+        {
+            UpdateFluentCounts();
+            UpdateFluentListSummary();
+        });
+
+        private void OnFluentFilterListChanged(object sender, EventArgs e)
+        {
+            _fluentAdvancedChip.Checked = IsAdvancedFilteringEnabled;
+            _fluentNav.Invalidate();
+        }
+
+        /// <summary>BCU saves the list layout on close; give it back the classic one so Classic opens as it was.</summary>
+        private void OnFluentClosing(object sender, FormClosingEventArgs e)
+        {
+            if (!e.Cancel && _classicListState != null) RestoreClassicList();
+        }
+
+        private void OnFluentClosed(object sender, FormClosedEventArgs e)
+        {
+            ThemeManager.PaletteChanged -= OnFluentPaletteChanged;
+            ThemeManager.DensityChanged -= OnFluentDensityChanged;
         }
 
         private void OnFluentDensityChanged(object sender, EventArgs e)

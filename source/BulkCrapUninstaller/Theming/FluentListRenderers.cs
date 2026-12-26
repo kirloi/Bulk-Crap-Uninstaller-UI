@@ -21,79 +21,6 @@ using UninstallTools.Uninstaller;
 namespace BulkCrapUninstaller.Theming
 {
     /// <summary>
-    ///     Default cell of the Fluent lists: BCU's normal drawing plus a hairline between rows.
-    /// </summary>
-    internal class FluentCellRenderer : BaseRenderer
-    {
-        public override void Render(Graphics g, Rectangle r)
-        {
-            DrawFluentBackground(g, r);
-            DrawDivider(g, r);
-
-            if (IsPrimaryColumn)
-            {
-                // Same nudge as OLV's StandardRender, so the checkbox and icon line up with native rows
-                var inner = r;
-                inner.X += 3;
-                inner.Width -= 1;
-                DrawAlignedImageAndText(g, ApplyCellPadding(inner));
-                return;
-            }
-
-            var text = GetText();
-            if (string.IsNullOrEmpty(text)) return;
-
-            var bounds = Rectangle.Inflate(r, -Px(ListView, 8), 0);
-            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
-                        TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-            flags |= CellHorizontalAlignment switch
-            {
-                HorizontalAlignment.Right => TextFormatFlags.Right,
-                HorizontalAlignment.Center => TextFormatFlags.HorizontalCenter,
-                _ => TextFormatFlags.Left
-            };
-            TextRenderer.DrawText(g, text, FluentFonts.Small, bounds, IsItemSelected ? P.TextPrimary : P.TextSecondary, flags);
-        }
-
-        protected static FluentPalette P => ThemeManager.Palette;
-
-        protected static int Px(Control c, int designPixels) => (int)Math.Round(designPixels * c.DeviceDpi / 96f);
-
-        /// <summary>Same test as OLV's private ColumnIsPrimary: only the first column shows the row checkbox.</summary>
-        protected bool IsPrimaryColumn => Column != null && Column.Index == 0;
-
-        protected static void DrawDivider(Graphics g, Rectangle r)
-        {
-            using var pen = new Pen(P.StrokeSubtle);
-            g.DrawLine(pen, r.Left - 1, r.Bottom - 1, r.Right + 1, r.Bottom - 1);
-        }
-
-        /// <summary>Background without OLV's row colours: Fluent shows categories as pills instead.</summary>
-        protected void DrawFluentBackground(Graphics g, Rectangle r)
-        {
-            if (!IsDrawBackground) return;
-            var color = IsItemSelected ? P.SelectedFill : ListView.BackColor;
-            using var brush = new SolidBrush(color);
-            g.FillRectangle(brush, r.X - 1, r.Y - 1, r.Width + 2, r.Height + 2);
-        }
-
-        protected static int DrawPill(Graphics g, Control owner, Rectangle cell, int x, string text, ColorPair colors)
-        {
-            var font = FluentFonts.Caption;
-            var textSize = TextRenderer.MeasureText(g, text, font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
-            var height = Px(owner, 20);
-            var width = textSize.Width + Px(owner, 16);
-            if (x + width > cell.Right) return x;
-
-            var pill = new Rectangle(x, cell.Y + (cell.Height - height) / 2, width, height);
-            FluentToolStripRenderer.FillRounded(g, pill, colors.Fill, height / 2);
-            TextRenderer.DrawText(g, text, font, pill, colors.Text,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-            return pill.Right + Px(owner, 6);
-        }
-    }
-
-    /// <summary>
     ///     Name column: checkbox, app icon (or a letter tile when there is none), name over publisher
     ///     (name alone in compact density).
     /// </summary>
@@ -145,9 +72,9 @@ namespace BulkCrapUninstaller.Theming
             var top = textBounds.Y + (textBounds.Height - nameHeight - subHeight) / 2;
 
             const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-            TextRenderer.DrawText(g, name, nameFont, new Rectangle(textBounds.X, top, textBounds.Width, nameHeight), P.TextPrimary, flags);
+            TextRenderer.DrawText(g, name, nameFont, new Rectangle(textBounds.X, top, textBounds.Width, nameHeight), P.TextPrimary, flags | GridText);
             if (subHeight > 0)
-                TextRenderer.DrawText(g, publisher, subFont, new Rectangle(textBounds.X, top + nameHeight, textBounds.Width, subHeight), P.TextTertiary, flags);
+                TextRenderer.DrawText(g, publisher, subFont, new Rectangle(textBounds.X, top + nameHeight, textBounds.Width, subHeight), P.TextTertiary, flags | GridText);
         }
 
         /// <summary>
@@ -192,7 +119,7 @@ namespace BulkCrapUninstaller.Theming
             FluentToolStripRenderer.FillRounded(g, tile, P.GetTileColor(entry.DisplayName), radius);
             var initialsFont = tile.Height >= Px(owner, 40) ? FluentFonts.Get(FluentFonts.TextFamily, 18, FontStyle.Bold) : FluentFonts.CaptionStrong;
             TextRenderer.DrawText(g, GetInitials(entry.DisplayName), initialsFont, tile, P.TileText,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | GridText);
         }
 
         private static Bitmap GetIconBitmap(ApplicationUninstallerEntry entry)
@@ -269,7 +196,7 @@ namespace BulkCrapUninstaller.Theming
             var top = content.Y + (content.Height - textHeight - gap - barHeight) / 2;
 
             TextRenderer.DrawText(g, text, font, new Rectangle(content.X, top, content.Width, textHeight), P.TextPrimary,
-                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | GridText);
 
             var barWidth = Math.Min(Px(lv, 72), content.Width);
             var track = new Rectangle(content.X, top + textHeight + gap, barWidth, barHeight);
@@ -375,7 +302,7 @@ namespace BulkCrapUninstaller.Theming
 
             var bounds = new Rectangle(x, r.Y, Math.Max(0, r.Right - x - Px(ListView, 4)), r.Height);
             TextRenderer.DrawText(g, entry.CurrentError.Message, FluentFonts.Caption, bounds, P.TextSecondary,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | GridText);
         }
 
         internal static ColorPair GetColors(UninstallStatus status, FluentPalette p)
@@ -426,7 +353,7 @@ namespace BulkCrapUninstaller.Theming
 
             var textBounds = new Rectangle(x + Px(lv, 8), r.Y, Math.Max(0, r.Right - x - Px(lv, 12)), r.Height);
             TextRenderer.DrawText(g, level.GetLocalisedName(), FluentFonts.Small, textBounds, P.TextPrimary,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | GridText);
         }
     }
 }

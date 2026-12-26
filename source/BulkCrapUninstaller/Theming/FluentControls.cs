@@ -470,11 +470,18 @@ namespace BulkCrapUninstaller.Theming
             var left = Px(20);
             var slot = (Width - left * 2) / count;
             var circle = Px(24);
+            // When the names don't all fit, the current step alone keeps its name and the others are circles
+            var widest = _steps.Max(step => TextRenderer.MeasureText(step, FluentFonts.BodyStrong).Width);
+            var showAll = circle + Px(16) + widest <= slot;
+            var named = circle + Px(16) + TextRenderer.MeasureText(_steps[Math.Clamp(_current, 0, count - 1)], FluentFonts.BodyStrong).Width;
+            var bare = count > 1 ? (Width - left * 2 - named) / (count - 1) : 0;
             var y = (Height - circle) / 2;
 
             for (var i = 0; i < count; i++)
             {
-                var x = left + i * slot;
+                var x = showAll ? left + i * slot : left + i * bare + (i > _current ? named - bare : 0);
+                var room = showAll ? slot : i == _current ? named : bare;
+                var name = showAll || i == _current ? _steps[i] : string.Empty;
                 var dot = new Rectangle(x, y, circle, circle);
                 var done = i < _current;
                 var current = i == _current;
@@ -482,8 +489,8 @@ namespace BulkCrapUninstaller.Theming
                 if (i + 1 < count)
                 {
                     using var line = new Pen(done ? p.Accent : p.Stroke, Px(2));
-                    var lineStart = x + circle + Px(8) + TextRenderer.MeasureText(_steps[i], current ? FluentFonts.BodyStrong : FluentFonts.Small).Width + Px(4);
-                    var lineEnd = x + slot - Px(8);
+                    var lineStart = x + circle + Px(8) + (name.Length == 0 ? 0 : TextRenderer.MeasureText(name, current ? FluentFonts.BodyStrong : FluentFonts.Small).Width) + Px(4);
+                    var lineEnd = x + room - Px(8);
                     if (lineEnd > lineStart)
                         g.DrawLine(line, lineStart, Height / 2, lineEnd, Height / 2);
                 }
@@ -506,8 +513,8 @@ namespace BulkCrapUninstaller.Theming
                         current ? p.OnAccent : p.TextSecondary,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
-                var textBounds = new Rectangle(dot.Right + Px(8), 0, Math.Max(0, slot - circle - Px(16)), Height);
-                TextRenderer.DrawText(g, _steps[i], current ? FluentFonts.BodyStrong : FluentFonts.Small, textBounds,
+                var textBounds = new Rectangle(dot.Right + Px(8), 0, Math.Max(0, room - circle - Px(8)), Height);
+                TextRenderer.DrawText(g, name, current ? FluentFonts.BodyStrong : FluentFonts.Small, textBounds,
                     current ? p.TextPrimary : done ? p.TextSecondary : p.TextTertiary,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             }

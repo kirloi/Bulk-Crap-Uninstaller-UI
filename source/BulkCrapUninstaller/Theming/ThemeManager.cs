@@ -11,8 +11,8 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Windows.Forms;
 using BrightIdeasSoftware;
-using BulkCrapUninstaller.Controls;
 using BulkCrapUninstaller.Properties;
+using Klocman.Extensions;
 using Microsoft.Win32;
 
 namespace BulkCrapUninstaller.Theming
@@ -35,6 +35,14 @@ namespace BulkCrapUninstaller.Theming
 
         /// <summary>Called after every generic recolouring of the window.</summary>
         void ApplyFluentColors(FluentPalette palette);
+
+        /// <summary>
+        ///     Take the additions out again when the user goes back to Classic. Only a window that can be open while
+        ///     the theme changes needs it; dialogs are gone by then.
+        /// </summary>
+        void RemoveFluentLayout()
+        {
+        }
     }
 
     /// <summary>
@@ -43,6 +51,7 @@ namespace BulkCrapUninstaller.Theming
     /// </summary>
     internal static class ThemeManager
     {
+        /// <summary>The colours a control had in BCU's design. Empty means inherited from its parent.</summary>
         private sealed class OriginalColors
         {
             public Color Back;
@@ -55,14 +64,17 @@ namespace BulkCrapUninstaller.Theming
         private static readonly ConditionalWeakTable<Control, object> OwnedControls = new();
         private static readonly ConditionalWeakTable<Control, OriginalColors> Originals = new();
         private static readonly ConditionalWeakTable<Control, object> NativeHooked = new();
+        private static readonly ConditionalWeakTable<Control, object> HookedLists = new();
 
         private static bool _initialized;
         private static SynchronizationContext _uiContext;
 
-        /// <summary>The theme this process started with. Classic and Fluent never mix in one run.</summary>
-        public static ThemeMode StartupMode { get; private set; } = ThemeMode.Classic;
+        private static ToolStripRenderer _classicRenderer;
 
-        public static bool IsFluent => StartupMode != ThemeMode.Classic;
+        /// <summary>The look on screen right now.</summary>
+        public static ThemeMode Mode { get; private set; } = ThemeMode.Classic;
+
+        public static bool IsFluent => Mode != ThemeMode.Classic;
 
         /// <summary>Row density of the app list, kept here so painting never has to read the settings.</summary>
         public static ThemeDensity Density { get; private set; } = ThemeDensity.Comfortable;
@@ -84,25 +96,86 @@ namespace BulkCrapUninstaller.Theming
             if (_initialized) return;
             _initialized = true;
 
-            StartupMode = Settings.Default.UiTheme;
-            if (!Enum.IsDefined(StartupMode))
-                StartupMode = ThemeMode.Classic;
-
-            if (!IsFluent) return;
-
-            Density = Enum.IsDefined(Settings.Default.UiDensity) ? Settings.Default.UiDensity : ThemeDensity.Comfortable;
             _uiContext = SynchronizationContext.Current;
-            Palette = ResolvePalette(StartupMode);
+            _classicRenderer = ToolStripManager.Renderer;
             Renderer = new FluentToolStripRenderer();
-            ToolStripManager.Renderer = Renderer;
 
-            FluentNative.StartFormWatcher(EnsureThemed);
             SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
             Application.ApplicationExit += (sender, args) =>
             {
                 SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
                 FluentNative.StopFormWatcher();
             };
+
+            var mode = Settings.Default.UiTheme;
+            if (Enum.IsDefined(mode) && mode != ThemeMode.Classic)
+                EnterFluent(mode);
+        }
+
+        private static void EnterFluent(ThemeMode mode)
+        {
+            Mode = mode;
+            Density = Enum.IsDefined(Settings.Default.UiDensity) ? Settings.Default.UiDensity : ThemeDensity.Comfortable;
+            Palette = ResolvePalette(mode);
+            ToolStripManager.Renderer = Renderer;
+            FluentNative.StartFormWatcher(EnsureThemed);
+        }
+
+        /// <summary>
+        ///     Put every open window back to BCU's own look, in the reverse order of entering: first each
+        ///     remembered value, then the layout additions, then what Windows draws.
+        /// </summary>
+        private static void LeaveFluent(System.Collections.Generic.IReadOnlyCollection<Form> forms)
+        {
+            FluentNative.StopFormWatcher();
+
+            Mode = ThemeMode.Classic;
+            ToolStripManager.Renderer = _classicRenderer;
+            ThemeUndo.RestoreAll();
+
+            foreach (var form in forms)
+            {
+                if (form is IFluentForm fluentForm && LaidOutForms.TryGetValue(form, out _))
+                    fluentForm.RemoveFluentLayout();
+            }
+
+            foreach (var (control, _) in NativeHooked)
+            {
+                if (!control.IsDisposed && control.IsHandleCreated)
+                    RemoveNativeTheme(control);
+            }
+
+            ThemedForms.Clear();
+            LaidOutForms.Clear();
+            OwnedControls.Clear();
+            Originals.Clear();
+        }
+
+        /// <summary>
+        ///     Change between Classic and Fluent in the running program. Painting stops while the windows are
+        ///     rebuilt, so the change shows as one step.
+        /// </summary>
+        private static void SwitchLook(ThemeMode mode)
+        {
+            var forms = Application.OpenForms.Cast<Form>().Where(x => !x.IsDisposed && !x.InvokeRequired).ToList();
+            var visible = forms.Where(x => x.Visible && x.IsHandleCreated).ToList();
+            foreach (var form in visible) form.BeginControlUpdate();
+            try
+            {
+                if (mode == ThemeMode.Classic)
+                {
+                    LeaveFluent(forms);
+                }
+                else
+                {
+                    EnterFluent(mode);
+                    foreach (var form in forms) ApplyToForm(form);
+                }
+            }
+            finally
+            {
+                foreach (var form in visible.Where(x => !x.IsDisposed)) FluentNative.ResumePainting(form);
+            }
         }
 
         #region Choosing a theme
@@ -129,16 +202,9 @@ namespace BulkCrapUninstaller.Theming
         }
 
         /// <summary>
-        ///     The Fluent look in use right now. A pending switch to Classic only takes effect after a restart,
-        ///     so until then accent changes still have to follow the look that is on screen.
+        ///     Menu with the four looks, checked on the current one.
         /// </summary>
-        private static ThemeMode ActiveFluentMode =>
-            Settings.Default.UiTheme == ThemeMode.Classic ? StartupMode : Settings.Default.UiTheme;
-
-        /// <summary>
-        ///     Menu with the four looks, checked on the current one. Used under View and in the More menu.
-        /// </summary>
-        public static ToolStripMenuItem CreateThemeMenu(Func<IWin32Window> ownerGetter)
+        public static ToolStripMenuItem CreateThemeMenu()
         {
             var menu = new ToolStripMenuItem("Theme");
             var choices = new (ThemeMode Mode, string Text)[]
@@ -152,7 +218,7 @@ namespace BulkCrapUninstaller.Theming
             foreach (var choice in choices)
             {
                 var item = new ToolStripMenuItem(choice.Text) { Tag = choice.Mode };
-                item.Click += (sender, args) => ChangeTheme(choice.Mode, ownerGetter());
+                item.Click += (sender, args) => ChangeTheme(choice.Mode);
                 menu.DropDownItems.Add(item);
             }
 
@@ -213,7 +279,7 @@ namespace BulkCrapUninstaller.Theming
             Settings.Default.Save();
 
             if (IsFluent)
-                SetPalette(ResolvePalette(ActiveFluentMode));
+                SetPalette(ResolvePalette(Mode));
         }
 
         public static void ChangeDensity(ThemeDensity density)
@@ -228,35 +294,35 @@ namespace BulkCrapUninstaller.Theming
             DensityChanged?.Invoke(null, EventArgs.Empty);
         }
 
-        public static void ChangeTheme(ThemeMode mode, IWin32Window owner)
+        public static void ChangeTheme(ThemeMode mode)
         {
-            if (Settings.Default.UiTheme == mode) return;
+            if (Mode == mode) return;
 
             Settings.Default.UiTheme = mode;
             Settings.Default.Save();
 
-            // Light and dark swap live; leaving or entering Classic changes the layout, which needs a fresh start
             if (IsFluent && mode != ThemeMode.Classic)
             {
+                // Light and dark share one layout; only the colours change
+                Mode = mode;
                 SetPalette(ResolvePalette(mode));
                 return;
             }
 
-            var answer = MessageBox.Show(owner,
-                "The new look applies when Bulk Crap Uninstaller starts again.\n\nRestart now?",
-                "Theme", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (answer == DialogResult.Yes)
-                EntryPoint.Restart();
+            // The click comes from a menu that is still closing, and that menu is about to change owners
+            if (_uiContext != null) _uiContext.Post(_ => SwitchLook(mode), null);
+            else SwitchLook(mode);
         }
 
         private static void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
         {
-            if (Settings.Default.UiTheme != ThemeMode.System) return;
+            if (Mode != ThemeMode.System) return;
             if (e.Category is not (UserPreferenceCategory.General or UserPreferenceCategory.Color or UserPreferenceCategory.VisualStyle))
                 return;
 
             void Update(object state)
             {
+                if (Mode != ThemeMode.System) return;
                 var next = ResolvePalette(ThemeMode.System);
                 if (next.IsDark != Palette.IsDark || next.Accent != Palette.Accent)
                     SetPalette(next);
@@ -307,6 +373,7 @@ namespace BulkCrapUninstaller.Theming
                     fluentForm.ApplyFluentLayout();
                 }
 
+                KeepTree(form);
                 ApplyToTree(form, p);
 
                 if (form is IFluentForm fluent)
@@ -359,6 +426,19 @@ namespace BulkCrapUninstaller.Theming
                 StyleToolStrip(control.ContextMenuStrip, p);
         }
 
+        /// <summary>Every property StyleControl may set, in an order that is safe to put back.</summary>
+        private static readonly string[] StyledProperties =
+        {
+            "FlatStyle", "BackColor", "ForeColor", "UseVisualStyleBackColor", "BorderStyle", "LineColor", "GridLines",
+            "LinkColor", "VisitedLinkColor", "ActiveLinkColor", "DisabledLinkColor",
+            "UseCustomSelectionColors", "SelectedBackColor", "SelectedForeColor", "UnfocusedSelectedBackColor", "UnfocusedSelectedForeColor",
+            "HeaderUsesThemes", "HeaderFormatStyle", "DefaultRenderer", "RowHeight",
+            "BackgroundColor", "GridColor", "EnableHeadersVisualStyles",
+            "ViewBackColor", "ViewForeColor", "ViewBorderColor", "CategoryForeColor", "CategorySplitterColor",
+            "HelpBackColor", "HelpForeColor", "HelpBorderColor", "CommandsBackColor", "CommandsForeColor", "CommandsBorderColor",
+            "SelectedItemWithFocusBackColor", "SelectedItemWithFocusForeColor", "DisabledItemForeColor"
+        };
+
         private static OriginalColors GetOriginals(Control c)
         {
             if (Originals.TryGetValue(c, out var originals)) return originals;
@@ -371,12 +451,28 @@ namespace BulkCrapUninstaller.Theming
                 Fore = props["ForeColor"]?.ShouldSerializeValue(c) == true ? c.ForeColor : Color.Empty
             };
             Originals.Add(c, originals);
+            ThemeUndo.Keep(c, StyledProperties);
             return originals;
+        }
+
+        /// <summary>
+        ///     Remember a whole window before colouring any of it: some BCU controls pass their colour on to the
+        ///     controls inside them, which would then be remembered with a themed colour.
+        /// </summary>
+        private static void KeepTree(Control control)
+        {
+            if (control is IFluentSkin) return;
+            if (control is not IFluentSkinHost && !OwnedControls.TryGetValue(control, out _))
+                GetOriginals(control);
+            foreach (Control child in control.Controls)
+                KeepTree(child);
         }
 
         private static void StyleControl(Control c, FluentPalette p)
         {
             var originals = GetOriginals(c);
+            FluentControlPainters.Attach(c);
+            FluentWindowPainter.Attach(c);
 
             switch (c)
             {
@@ -417,6 +513,11 @@ namespace BulkCrapUninstaller.Theming
                         box.BorderStyle = BorderStyle.FixedSingle;
                     if (box.Multiline)
                         EnsureNativeTheme(box);
+                    return;
+
+                case SplitContainer { BorderStyle: not BorderStyle.None } split:
+                    split.BorderStyle = BorderStyle.None;
+                    StyleSurface(c, originals, p);
                     return;
 
                 case ComboBox combo:
@@ -460,14 +561,14 @@ namespace BulkCrapUninstaller.Theming
                     link.DisabledLinkColor = p.TextDisabled;
                     return;
 
-                case TabControl tabs:
-                    StyleTabControl(tabs, p);
+                case TabControl:
                     return;
 
                 case TabPage page:
                     page.UseVisualStyleBackColor = false;
                     page.BackColor = p.Layer;
                     page.ForeColor = p.TextPrimary;
+                    EnsureNativeTheme(page);
                     return;
 
                 case ToolStrip strip:
@@ -475,13 +576,16 @@ namespace BulkCrapUninstaller.Theming
                     return;
 
                 case GroupBox group:
+                    // The painter draws the card and its title; the colours here are for what sits on it
+                    group.BackColor = p.Card;
+                    group.ForeColor = p.TextPrimary;
+                    return;
+
+                case PictureBox:
                     StyleSurface(c, originals, p);
-                    if (originals.Fore.IsEmpty)
-                        group.ForeColor = p.TextSecondary;
                     return;
 
                 case ProgressBar:
-                case PictureBox:
                 case WebBrowserBase:
                     return;
 
@@ -527,6 +631,7 @@ namespace BulkCrapUninstaller.Theming
         {
             var isAccept = button is IButtonControl && button.FindForm()?.AcceptButton == button;
 
+            KeepFlatAppearance(button);
             button.FlatStyle = FlatStyle.Flat;
             button.UseVisualStyleBackColor = false;
             button.BackColor = isAccept ? p.Accent : p.Control;
@@ -537,6 +642,9 @@ namespace BulkCrapUninstaller.Theming
             button.FlatAppearance.MouseDownBackColor = isAccept ? p.AccentHover : p.ControlPressed;
             button.FlatAppearance.CheckedBackColor = p.SelectedFill;
         }
+
+        private static void KeepFlatAppearance(ButtonBase button) =>
+            ThemeUndo.Keep(button.FlatAppearance, "BorderSize", "BorderColor", "MouseOverBackColor", "MouseDownBackColor", "CheckedBackColor");
 
         /// <summary>
         ///     The one main action of a window: accent fill, dark text.
@@ -554,6 +662,16 @@ namespace BulkCrapUninstaller.Theming
 
         public static void StyleToolStrip(ToolStrip strip, FluentPalette p)
         {
+            // A strip with a renderer of its own can't take RenderMode back, only that renderer
+            var renderer = strip.Renderer;
+            var mode = strip.RenderMode;
+            ThemeUndo.Keep(strip, "Renderer", () =>
+            {
+                if (mode == ToolStripRenderMode.Custom) strip.Renderer = renderer;
+                else strip.RenderMode = mode;
+            });
+            ThemeUndo.Keep(strip, "BackColor", "ForeColor", "Font");
+
             strip.Renderer = Renderer;
             strip.BackColor = strip switch
             {
@@ -564,44 +682,24 @@ namespace BulkCrapUninstaller.Theming
             };
             strip.ForeColor = p.TextPrimary;
 
+            if (strip is ToolStripDropDown or MenuStrip)
+                strip.Font = FluentFonts.Small;
+
             foreach (ToolStripItem item in strip.Items)
             {
                 if (item is ToolStripControlHost host)
                     ApplyToTree(host.Control, p);
+
+                // Windows 11 menus have room around each line
+                if (strip is ToolStripDropDownMenu && item is ToolStripMenuItem)
+                {
+                    ThemeUndo.Keep(item, "Padding");
+                    item.Padding = new Padding(0, strip.LogicalToDeviceUnits(4), 0, strip.LogicalToDeviceUnits(4));
+                }
+
+                if (item is ToolStripDropDownItem { HasDropDownItems: true } parent)
+                    StyleToolStrip(parent.DropDown, p);
             }
-        }
-
-        private static void StyleTabControl(TabControl tabs, FluentPalette p)
-        {
-            // BCU's wizard hides its tab headers; nothing to draw there
-            if (tabs is TabControlWithoutHeader) return;
-
-            if (!HookedControls.TryGetValue(tabs, out _))
-                tabs.DrawItem += DrawTab;
-
-            // Windows draws tab headers light whatever the colours; only owner drawing makes them dark
-            tabs.DrawMode = p.IsDark ? TabDrawMode.OwnerDrawFixed : TabDrawMode.Normal;
-            tabs.Invalidate();
-        }
-
-        private static void DrawTab(object sender, DrawItemEventArgs e)
-        {
-            if (sender is not TabControl tabs || e.Index < 0 || e.Index >= tabs.TabPages.Count) return;
-
-            var p = Palette;
-            var selected = e.Index == tabs.SelectedIndex;
-            using (var back = new SolidBrush(selected ? p.Layer : p.Window))
-                e.Graphics.FillRectangle(back, e.Bounds);
-
-            if (selected)
-            {
-                using var accent = new SolidBrush(p.Accent);
-                e.Graphics.FillRectangle(accent, e.Bounds.X + 8, e.Bounds.Bottom - 3, e.Bounds.Width - 16, 2);
-            }
-
-            TextRenderer.DrawText(e.Graphics, tabs.TabPages[e.Index].Text, tabs.Font, e.Bounds,
-                selected ? p.TextPrimary : p.TextSecondary,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
         }
 
         public static void StyleObjectListView(ObjectListView olv, FluentPalette p)
@@ -609,6 +707,23 @@ namespace BulkCrapUninstaller.Theming
             olv.BackColor = p.Card;
             olv.ForeColor = p.TextPrimary;
             olv.GridLines = false;
+            olv.BorderStyle = BorderStyle.None;
+            // A window with its own Fluent layout has set these already
+            if (olv.OwnerDraw && olv.DefaultRenderer is not FluentCellRenderer)
+            {
+                olv.DefaultRenderer = new FluentCellRenderer();
+                if (olv.RowHeight < 0)
+                {
+                    NameImages(olv.SmallImageList);
+                    olv.RowHeight = olv.LogicalToDeviceUnits(30);
+                }
+            }
+            // OLV gives check box columns a renderer of their own, on a white cell
+            foreach (var column in olv.AllColumns.Where(x => x.Renderer is CheckStateRenderer))
+            {
+                ThemeUndo.Keep(column, "Renderer");
+                column.Renderer = new FluentCellRenderer();
+            }
             olv.UseCustomSelectionColors = true;
             olv.SelectedBackColor = p.SelectedFill;
             olv.SelectedForeColor = p.TextPrimary;
@@ -617,8 +732,42 @@ namespace BulkCrapUninstaller.Theming
             olv.HeaderUsesThemes = false;
             olv.HeaderFormatStyle = CreateHeaderStyle(p, p.Card);
 
+            if (!HookedLists.TryGetValue(olv, out _))
+            {
+                HookedLists.Add(olv, null);
+                // After BCU's own handler, which sets the classic row colours
+                olv.FormatRow += (sender, args) =>
+                {
+                    if (IsFluent) StyleRow(args.Item, Palette);
+                };
+            }
+            if (!olv.VirtualMode)
+            {
+                foreach (var row in olv.Items.OfType<OLVListItem>())
+                    StyleRow(row, p);
+            }
+
             EnsureNativeTheme(olv);
             olv.Invalidate();
+        }
+
+        /// <summary>
+        ///     Setting a row height makes OLV copy the list's icons by name, and it throws on one without a name.
+        ///     Lists that pick icons by number never notice the names.
+        /// </summary>
+        private static void NameImages(ImageList images)
+        {
+            for (var i = 0; i < images?.Images.Count; i++)
+            {
+                if (string.IsNullOrEmpty(images.Images.Keys[i])) images.Images.SetKeyName(i, "image" + i);
+            }
+        }
+
+        /// <summary>Row colours BCU picked for a white list, as their match in the palette.</summary>
+        private static void StyleRow(OLVListItem row, FluentPalette p)
+        {
+            var muted = row.ForeColor.ToArgb() == SystemColors.GrayText.ToArgb() || row.ForeColor == p.TextTertiary;
+            row.ForeColor = muted ? p.TextTertiary : ColorTools.EnsureReadable(row.ForeColor, p.Card, p);
         }
 
         public static HeaderFormatStyle CreateHeaderStyle(FluentPalette p, Color back)
@@ -651,6 +800,11 @@ namespace BulkCrapUninstaller.Theming
             grid.RowHeadersDefaultCellStyle.BackColor = p.Layer;
             grid.RowHeadersDefaultCellStyle.ForeColor = p.TextTertiary;
             grid.ForeColor = p.TextPrimary;
+            ThemeUndo.Keep(grid, "ColumnHeadersBorderStyle", "BorderStyle");
+            grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+            grid.BorderStyle = BorderStyle.None;
+            foreach (var bar in grid.Controls.OfType<ScrollBar>())
+                EnsureNativeTheme(bar);
         }
 
         private static void StylePropertyGrid(PropertyGrid grid, FluentPalette p)
@@ -703,13 +857,32 @@ namespace BulkCrapUninstaller.Theming
                     // OLV sets its own window theme right after its handle is created; go after it
                     olv.BeginInvoke(new Action(() =>
                     {
-                        if (olv.IsDisposed || !olv.IsHandleCreated) return;
+                        if (!IsFluent || olv.IsDisposed || !olv.IsHandleCreated) return;
                         FluentNative.SetDarkScrollbars(olv, Palette.IsDark);
                         FluentNative.SetDarkHeader(olv.HeaderControl.Handle, Palette.IsDark);
+                        FluentHeaderPainter.Attach(olv);
                     }));
                     break;
                 default:
                     FluentNative.SetDarkScrollbars(control, dark);
+                    break;
+            }
+        }
+
+        /// <summary>Back to the theme each control asks Windows for by itself.</summary>
+        private static void RemoveNativeTheme(Control control)
+        {
+            switch (control)
+            {
+                case Form form:
+                    FluentNative.SetDarkTitleBar(form, false);
+                    break;
+                case ObjectListView olv:
+                    FluentNative.ResetTheme(olv.Handle, olv.UseExplorerTheme ? "explorer" : null);
+                    FluentNative.ResetTheme(olv.HeaderControl.Handle, null);
+                    break;
+                default:
+                    FluentNative.ResetTheme(control.Handle, control is TreeView or ListView ? "explorer" : null);
                     break;
             }
         }

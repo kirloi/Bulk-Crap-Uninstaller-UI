@@ -5,7 +5,6 @@
 
 using System;
 using System.Drawing;
-using BulkCrapUninstaller.Functions.ApplicationList;
 using Microsoft.Win32;
 
 namespace BulkCrapUninstaller.Theming
@@ -29,7 +28,7 @@ namespace BulkCrapUninstaller.Theming
     ///     Every colour the Fluent theme uses. Values come from the "BCU UI map" design tokens;
     ///     the light set follows the Windows 11 light theme.
     /// </summary>
-    internal sealed class FluentPalette
+    internal sealed partial class FluentPalette
     {
         public bool IsDark { get; private init; }
 
@@ -80,12 +79,6 @@ namespace BulkCrapUninstaller.Theming
 
         public Color[] TileColors { get; private init; }
         public Color TileText { get; private init; }
-
-        /// <summary>
-        ///     Category colours in the shape BCU's list and treemap code expects.
-        /// </summary>
-        public ApplicationListColors CategoryFills => new(Verified.Fill, Unverified.Fill, Invalid.Fill,
-            Unregistered.Fill, WindowsFeature.Fill, StoreApp.Fill);
 
         public static FluentPalette CreateDark(ThemeAccent accent = ThemeAccent.System)
         {

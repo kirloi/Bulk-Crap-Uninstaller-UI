@@ -25,6 +25,9 @@ namespace BulkCrapUninstaller.Theming
 
         protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
         {
+            if (e.ToolStrip is ToolStripDropDown { IsHandleCreated: true } flyout)
+                FluentNative.SetFlyoutFrame(flyout.Handle, P.StrokeStrong);
+
             var back = e.ToolStrip switch
             {
                 ToolStripDropDown => P.Flyout,
@@ -37,7 +40,8 @@ namespace BulkCrapUninstaller.Theming
 
         protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
         {
-            if (e.ToolStrip is not ToolStripDropDown) return;
+            // Windows 11 draws the rounded border itself
+            if (e.ToolStrip is not ToolStripDropDown || FluentNative.HasRoundedWindows) return;
 
             using var pen = new Pen(P.StrokeStrong);
             var r = new Rectangle(Point.Empty, e.ToolStrip.Size);
@@ -60,6 +64,18 @@ namespace BulkCrapUninstaller.Theming
             var bounds = new Rectangle(Point.Empty, item.Size);
             bounds.Inflate(item.IsOnDropDown ? -4 : -1, -1);
             FillRounded(e.Graphics, bounds, item.Pressed && !item.IsOnDropDown ? P.PressedFill : P.HoverFill, 4);
+        }
+
+        /// <summary>BCU's menu and toolbar icons are black; show them light on a dark menu.</summary>
+        protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e)
+        {
+            if (e.Image == null || e.ImageRectangle.IsEmpty) return;
+            FluentControlPainters.DrawImage(e.Graphics, e.Image, CentreInLine(e.Item, e.ImageRectangle), e.Item.Enabled);
+        }
+
+        /// <summary>The status bar's cells have a sunken edge in Classic; here they are plain text.</summary>
+        protected override void OnRenderToolStripStatusLabelBackground(ToolStripItemRenderEventArgs e)
+        {
         }
 
         protected override void OnRenderButtonBackground(ToolStripItemRenderEventArgs e)
@@ -92,9 +108,25 @@ namespace BulkCrapUninstaller.Theming
         {
             e.TextColor = !e.Item.Enabled
                 ? P.TextDisabled
-                : e.ToolStrip is StatusStrip ? P.TextSecondary : P.TextPrimary;
+                : e.ToolStrip is StatusStrip || IsShortcutText(e) ? P.TextSecondary : P.TextPrimary;
+            if (e.Item is ToolStripMenuItem { IsOnDropDown: true })
+            {
+                e.TextRectangle = new Rectangle(e.TextRectangle.X, 0, e.TextRectangle.Width, e.Item.Height);
+                e.TextFormat = (e.TextFormat & ~TextFormatFlags.Bottom) | TextFormatFlags.VerticalCenter;
+            }
             base.OnRenderItemText(e);
         }
+
+        /// <summary>WinForms sets text and icons a few pixels apart once menu lines get extra height.</summary>
+        private static Rectangle CentreInLine(ToolStripItem item, Rectangle r)
+        {
+            if (item.IsOnDropDown) r.Y = (item.Height - r.Height) / 2;
+            return r;
+        }
+
+        /// <summary>The key combination at the right of a menu line comes through the same call as its name.</summary>
+        private static bool IsShortcutText(ToolStripItemTextRenderEventArgs e) =>
+            e.Item is ToolStripMenuItem { IsOnDropDown: true } item && e.Text != item.Text;
 
         protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
         {
@@ -121,7 +153,7 @@ namespace BulkCrapUninstaller.Theming
 
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
         {
-            var r = e.ImageRectangle;
+            var r = CentreInLine(e.Item, e.ImageRectangle);
             r.Inflate(2, 2);
             FillRounded(e.Graphics, r, P.SelectedFill, 4);
 

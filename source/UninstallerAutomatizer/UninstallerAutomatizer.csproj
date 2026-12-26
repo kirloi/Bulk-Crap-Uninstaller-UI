@@ -8,6 +8,8 @@
 		<StartupObject>UninstallerAutomatizer.Program</StartupObject>
 	</PropertyGroup>
 
+	<Import Project="..\FluentHelpers\FluentHelpers.props" />
+
 	<ItemGroup>
 		<ProjectReference Include="..\KlocTools\KlocTools.csproj" />
 		<ProjectReference Include="..\UninstallTools\UninstallTools.csproj" />

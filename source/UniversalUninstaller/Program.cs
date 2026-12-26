@@ -28,6 +28,7 @@ namespace UniversalUninstaller
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            BulkCrapUninstaller.Theming.ThemeManager.Initialize();
 
             var args = Environment.GetCommandLineArgs().Skip(1).ToList();
 

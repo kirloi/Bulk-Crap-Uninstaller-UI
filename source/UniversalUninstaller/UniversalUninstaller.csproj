@@ -7,6 +7,8 @@
 		<ApplicationIcon>UniversalUninstaller.ico</ApplicationIcon>
 		<StartupObject>UniversalUninstaller.Program</StartupObject>
 	</PropertyGroup>
+
+	<Import Project="..\FluentHelpers\FluentHelpers.props" />
 	
 	<ItemGroup>
 		<ProjectReference Include="..\KlocTools\KlocTools.csproj" />

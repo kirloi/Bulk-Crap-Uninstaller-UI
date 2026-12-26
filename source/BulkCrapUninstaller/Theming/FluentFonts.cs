@@ -116,12 +116,17 @@ namespace BulkCrapUninstaller.Theming
         public const string Share = "\uE72D";
         public const string Save = "\uE74E";
         public const string Cancel = "\uE711";
+        public const string ErrorBadge = "\uE783";
+        public const string Help = "\uE897";
+        public const string Display = "\uE7F4";
+        public const string Console = "\uE756";
 
         public static void Draw(Graphics g, string glyph, Rectangle bounds, Color color, float px)
         {
             TextRenderer.DrawText(g, glyph, FluentFonts.Icon(px), bounds, color,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
-                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix |
+                TextFormatFlags.PreserveGraphicsTranslateTransform | TextFormatFlags.PreserveGraphicsClipping);
         }
     }
 }
